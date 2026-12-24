@@ -5,6 +5,7 @@ use crate::{
     generate::{generate_id, generate_password},
     hasher::{encrypt_contents},
     login::{login},
+    sessions::{create_session, active_session},
 };
 use serde::{Deserialize, Serialize};
 
@@ -40,12 +41,18 @@ impl Vault{
         })
     }
 
-    pub fn start_vault() -> Result<ExitCode, Box<dyn std::error::Error>>{
-        // Login Prompt for the vault in total
-        login()?;
-        Ok(ExitCode::SUCCESS)
-    }
+    pub fn start_vault() -> Result<(), Box<dyn std::error::Error>> {
 
+        if active_session()?.is_some() {
+            println!("Already logged in. Session is still active.");
+            return Ok(());
+        }
+        let vault = login()?;
+        create_session(&vault)?;
+        println!("Session active for 30 minutes.");
+        Ok(())
+    }
+    
 }
 
 

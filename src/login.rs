@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File}, io::{self, BufReader, BufWriter, Error, Write}, process::ExitCode};
 use crate::{hasher::decrypt_blob, structs::{Content, Encryption_data, Profile, Vault}, generate::generate_password};
-
 const PATH: &str = "data.json";
 
 pub fn save_vaults(vaults: &[Vault]) -> Result<(), Box<dyn std::error::Error>> {
@@ -20,141 +19,72 @@ pub fn load_vaults() -> Result<Vec<Vault>, Box<dyn std::error::Error>> {
     Ok(serde_json::from_reader(BufReader::new(file))?)
 }
 
-pub fn login() -> Result<ExitCode, Box<dyn std::error::Error>>{
-    println!("Hello User. Are You new here? If YES Click (Y) if No Click (N)");
-        let mut input = String::new();
-        println!("(Y)/(N): ");
-        
-        io::stdin()
-        .read_line(&mut input)
-        .expect("Failed to read String");
-
-        let decision = input.trim().to_string();
-
-        input.clear();
-
-        // Input validation
-        if decision.to_lowercase() == "y" {
-            println!("Create new account!");
-            println!("Enter your email: ");
-
-            io::stdin()
-            .read_line(&mut input)
-            .expect("Invalid: Couldnt Parse Entry");
-
-            let email =  input.trim().to_string();
-
-            input.clear();
-
-            // save email using the fle saving logic/ database logic implemetation
-
-            println!("Enter your name: ");
-
-            io::stdin()
-            .read_line(&mut input)
-            .expect("Invalid: Couldnt Parse Entry");
-
-            let name =  input.trim().to_string();
-
-            input.clear();
-
-            println!("Enter your new password / generate_random strong password: \n Best Practice is to use your own password;");
-            println!("(N - personal password) / (R - random password): Enter Instruction to continue; ");
-
-            io::stdin()
-            .read_line(&mut input)
-            .expect("Invalid: Couldnt Parse Entry");
-
-            let should_random_generate  = input.trim().to_lowercase();
-
-            input.clear();
-
-            if should_random_generate == "n"{
-
-                println!("
-Enter Your Personal password. \n 
-Please Ensure that the Length is minimum of 8 characters with at least one Cap, one lower and one special character \n
-                ");
-
-                io::stdin()
-                .read_line(&mut input)
-                .expect("Invalid: Couldnt Parse Entry");
-                
-                let password =  input.trim().to_string(); // add password validation to it later
-
-                // Encrypting master password. Saving to the json file called data.json
-                
-                let new_vault =  Vault::new(name, email, password.clone())?;
-
-                input.clear();
-
-                match save_login(new_vault){
-                    Ok(_value) => {
-                        println!("Vault Created");
-                        return Ok(ExitCode::SUCCESS)
-                    }
-                    Err(e) => {
-                        println!("{e}");
-                        return Ok(ExitCode::FAILURE)
-                    }
-                };
-
-            } else if should_random_generate == "r"{
-                // randomly generates a password
-                let password = generate_password(16);
-
-                let new_vault = Vault::new(name, email, password)?;
-                
-                match save_login(new_vault){
-                    Ok(_value) => {
-                        println!("Vault Created");
-                        return Ok(ExitCode::SUCCESS)
-                    }
-                    Err(e) => {
-                        println!("{e}");
-                        return Ok(ExitCode::FAILURE)
-                    }
-                };
-                // Encrypting master password. Saving to the json file called Passwords.json 
-            } else {
-                println!("Invalid Entry");
-                Ok(ExitCode::FAILURE)
-            }
-
-            // Sign-up validate ends here
-
-        } else if decision.to_lowercase() == "n"{
-            // code for validating existing users
-            println!("Loading Validation__");
-            println!("Enter Your Email: ");
-
-            io::stdin()
-            .read_line(&mut input)
-            .expect("Failed to read String");
-
-            let email = input.trim().to_string();
-
-            input.clear();
-
-            println!("Enter Your Password: ");
-            io::stdin()
-            .read_line(&mut input)
-            .expect("Failed to read String");
-
-            let password = input.trim().to_string();
-
-            input.clear();
-
-            let my_vault = validate_login(email, password.as_str())?.ok_or("Failed to Validate")?;
-            
-            println!("Accont Login Successful: Welcome Back {}, id {}", my_vault.vault_profile.name, my_vault.vault_profile.vault_id);
-            return Ok(ExitCode::SUCCESS)
-                
-        }else{
-            println!("Invalid Entry");
-            Ok(ExitCode::SUCCESS)
+/// Keeps asking for an email until it matches an existing account.
+/// Type "q" to cancel.
+fn ask_existing_email() -> Result<Vault, Box<dyn std::error::Error>> {
+    loop {
+        let email = prompt("Enter your email (or q to cancel): ")?;
+        if email.eq_ignore_ascii_case("q") {
+            return Err("Login cancelled".into());
         }
+        match find_vault_by_email(&email)? {
+            Some(vault) => return Ok(vault),
+            None => println!("No account found for that email. Check it and try again."),
+        }
+    }
+}
 
+fn sign_up() -> Result<Vault, Box<dyn std::error::Error>> {
+    println!("Create new account!");
+    let email = normalize_email(&prompt("Enter your email: ")?);
+    let name = prompt("Enter your name: ")?;
+
+    println!("Best practice is to use your own password.");
+    let choice = prompt("(N - personal password) / (R - random password): ")?.to_lowercase();
+    let password = match choice.as_str() {
+        "n" => prompt_password(
+            "Enter your personal password (min 8 characters, with an uppercase, lowercase and special character): ",
+        )?,
+        "r" => {
+            let generated = generate_password(16);
+            println!("Your generated password is: {generated}");
+            println!("Save it now. It is needed to open this vault.");
+            generated
+        }
+        _ => return Err("Invalid entry: choose N or R".into()),
+    };
+
+    let vault = Vault::new(name, email.clone(), password)?;
+    save_login(vault)?; // refuses if the email already exists
+    println!("Vault created");
+
+    // Reload the saved vault so it can be returned without requiring Clone
+    find_vault_by_email(&email)?.ok_or_else(|| "Vault was not saved".into())
+}
+
+pub fn login() -> Result<Vault, Box<dyn std::error::Error>> {
+    println!("Hello User. Are you new here? If YES click (Y), if NO click (N)");
+    let decision = prompt("(Y)/(N): ")?.to_lowercase();
+
+    match decision.as_str() {
+        "y" => sign_up(),
+        "n" => {
+            println!("Loading validation...");
+            let vault = ask_existing_email()?;
+            let password = prompt_password("Enter your password: ")?;
+
+            if decrypt_blob(&password, &vault)? {
+                println!(
+                    "Account login successful: welcome back {}, id {}",
+                    vault.vault_profile.name, vault.vault_profile.vault_id
+                );
+                Ok(vault)
+            } else {
+                Err("Login failed: wrong password".into())
+            }
+        }
+        _ => Err("Invalid entry: please enter Y or N".into()),
+    }
 }
 
 pub fn save_login(mut new_vault: Vault) -> Result<(), Box<dyn std::error::Error>> {
@@ -181,21 +111,18 @@ fn normalize_email(email: &str) -> String {
 fn normalize_id(id: &str) -> String {
     id.trim().to_lowercase()
 }
-pub fn validate_login(email: String, master_password: &str) -> Result<Option<Vault>, Box<dyn std::error::Error>> {
-    let email = normalize_email(&email);
-    let vaults = load_vaults()?;
 
-    let Some(vault) = vaults
+pub fn find_vault_by_email(email: &str) -> Result<Option<Vault>, Box<dyn std::error::Error>> {
+    let email = normalize_email(email);
+    Ok(load_vaults()?
         .into_iter()
-        .find(|v| normalize_email(&v.vault_profile.email) == email)
-    else {
-        return Ok(None);
-    };
+        .find(|v| normalize_email(&v.vault_profile.email) == email))
+}
 
-    if decrypt_blob(master_password, &vault)? {
-        Ok(Some(vault))
-    } else {
-        Ok(None)
+pub fn validate_login(email: &str, master_password: &str) -> Result<Option<Vault>, Box<dyn std::error::Error>> {
+    match find_vault_by_email(email)? {
+        Some(vault) if decrypt_blob(master_password, &vault)? => Ok(Some(vault)),
+        _ => Ok(None),
     }
 }
 
@@ -215,4 +142,19 @@ pub fn validate_session_by_id(id: String, master_password: &str) -> Result<Optio
     } else {
         Ok(None)
     }
+}
+
+
+/// Prints a label and returns one trimmed line of input
+fn prompt(label: &str) -> Result<String, Box<dyn std::error::Error>> {
+    print!("{label}");
+    io::stdout().flush()?; // makes the label appear before the user types
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    Ok(input.trim().to_string())
+}
+
+/// Same as prompt. Use rpassword instead if you want the password hidden while typing.
+fn prompt_password(label: &str) -> Result<String, Box<dyn std::error::Error>> {
+    prompt(label)
 }

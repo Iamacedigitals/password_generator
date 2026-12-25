@@ -1,159 +1,110 @@
-mod hasher; mod structs; mod generate; mod login; mod sessions;
-use login::{save_login, validate_session_by_id};
-use structs::{Vault};
+mod entries;
+mod generate;
+mod hasher;
+mod login;
+mod sessions;
+mod structs;
+
+use std::error::Error;
+
 use clap::{Parser, Subcommand};
-use std::{process::ExitCode};
-use sessions::{require_session};
 
+use entries::{create_entry, NewEntry};
+use login::{login, prompt, prompt_password, save_login};
+use sessions::{create_session, require_session};
+use structs::{Vault, SECRET_QUESTIONS};
 
-// to be continued .. lets first work on the cli
+type BoxResult<T> = Result<T, Box<dyn Error>>;
 
 #[derive(Debug, Parser)]
-struct PswdGen{
+#[command(name = "pgen")]
+struct Cli {
     #[command(subcommand)]
-    functions: Commands
+    command: Commands,
 }
 
 #[derive(Debug, Subcommand)]
-enum Commands{
+enum Commands {
+    /// Create a vault for a new account
     CreateVault {
         #[arg(short, long)]
         name: String,
         #[arg(short, long)]
-        email:String,
+        email: String,
         #[arg(short, long)]
         password: String,
-        
     },
-    StartVault, 
-    Entry {
-        #[arg(short, long)]
-        password: String,
-
-        #[command(subcommand)]
-        subcommands: CrudOps 
-    }   
+    /// Log in (or sign up) and start a session
+    StartVault,
+    /// Add a new entry to the logged-in vault
+    Write,
 }
 
-#[derive(Debug, Subcommand)]
-enum CrudOps{
-    Read{
-        #[arg(short, long)]
-        password:String,
-    }, 
-    Write{
-        #[arg(short, long)]
-        password:String, // this opens the file or a window for editing the contents
-    }, 
-    Delete{
-        #[arg(short, long)]
-        password: String
-    }, // should require adding the secret question and answer
-    Update{
-        #[arg(short, long)]
-        password:String
-    },  
-    Upload{
-        #[arg(short, long)]
-        password: String
-    }, 
-    List{password: String}
-}
+fn main() {
+    let cli = Cli::parse();
 
-
-fn main(){
-    
-    let cli = PswdGen::parse();
-    let result = match cli.functions{
-        // implement vault creation, password validations and text_storage
-        // text is stored in a json file format where te=
-        Commands::CreateVault{
-            name, 
-            email, 
-            password
-        } =>{
-
-            let my_vault = Vault::new(name,email,password).unwrap();// fill up this stuff with the data from the encryption
-            let id = my_vault.vault_profile.vault_id.clone();
-            save_login(my_vault).unwrap();
-            println!("Created vault");
-            ExitCode::SUCCESS
-        },
-        Commands::StartVault=>{
-            
-            if let Err(e) = Vault::start_vault(){
-
-                println!("{e}");
-                std::process::exit(1); 
-            };
-            ExitCode:: SUCCESS
-        }, 
-        Commands::Entry{password, subcommands} => {
-            // uses sessions to derive the vault id here
-
-            let current_session = require_session().unwrap();
-            let vault = validate_session_by_id(current_session.vault_id.clone(), password.as_ref()).unwrap().ok_or("Wrong master_password");
-            
-            // mathching the related commands for the extra crud operations
-            match subcommands{
-                CrudOps::Read{password} => {
-                    // Sensitive -- Breach in confidentiality
-                    // cant read the contents without the correct password
-                    //will required the program to list the current content titles to aid the user just after password has been confirmed
-                    // to read the file the user must input the password again and wait for something like a confirmation email to be able to access contents
-                    // cant read if the contents are non existent
-                    // only then can the user view the content 
-                    ExitCode::SUCCESS
-                },
-                CrudOps::Delete { password } => {
-                    // Extremely Sensitive
-                    // cannot delete any entries for exactly 24 hrs after writing or updating
-                    // Permanently deletes the data from the data either remotely online or on device.. which is why ther will be some confirmation
-                    // do you wnat to delete it only on this device or both online (Best to us the offline for any backups incase they need to retrieve important information)
-                    ExitCode::SUCCESS
-                },
-                CrudOps::List { password } => {
-                    // Fairly sensitive
-                    // user simply enters the password and this helps to list out the content's titles in the vault as clickable menus that can be navigated with the arrow keys nothing more. 
-                    // to view the user can click enter on each one to try to view it. this redirects the user to go through the read workflow i.e password and confirmation emails and all
-                    ExitCode::SUCCESS
-                },
-                CrudOps::Update { password } => {
-                    // Extremely Sensitive - affects data integrity 
-                    // re-edit already saved content with a fresh nonce 
-                    // confimation of both password and typing a word
-                    ExitCode::SUCCESS
-                } ,
-                CrudOps::Upload { password } => {
-                    // Sensitive -- Could input SQL injections and other data harmful issues, can affect data integrity and confidetiality
-                    // Helps the user to upload items to the cloud in this case our supabase data server. this block helps the user to upload simply by adding the title and the password of what they want to upload. some validations will be needed and required for confirmation 
-                    ExitCode::SUCCESS
-                },
-                CrudOps::Write { password } => {
-                    // Sensitive
-                    // User enters fresh data into the database
-                    ExitCode::SUCCESS
-                },
-
-            }
-
-          }
+    let result = match cli.command {
+        Commands::CreateVault { name, email, password } => create_vault(name, email, password),
+        Commands::StartVault => start_vault(),
+        Commands::Write => write_entry(),
     };
+
+    if let Err(e) = result {
+        println!("{e}");
+        std::process::exit(1);
+    }
 }
 
+fn create_vault(name: String, email: String, password: String) -> BoxResult<()> {
+    let vault = Vault::new(name, email, password)?;
+    save_login(vault)?;
+    println!("Created vault");
+    Ok(())
+}
 
+fn start_vault() -> BoxResult<()> {
+    if sessions::active_session()?.is_some() {
+        println!("Already logged in. Session is still active.");
+        return Ok(());
+    }
+    let vault = login()?;
+    create_session(&vault)?;
+    println!("Session active for 30 minutes.");
+    Ok(())
+}
 
-            /*creating a new vault gives us a struct with some properties... these properties include   
-            vault profile, meta data and content;
+/// Command handler: checks the session first, then collects input, then calls the entry logic
+fn write_entry() -> BoxResult<()> {
+    // Not logged in? Stop before asking for anything else.
+    require_session()?;
 
-            vault profile contains the user data and saves login information for further authentication. 
-            It includes: Name, Email, vault id() Unique id not exactly the primary key. the Email is the primary key instead of letting the user guess their own usernames. 
-            users can set their own custo user names later
+    let master_password = prompt_password("Master password: ")?;
+    let title = prompt("Entry title: ")?;
 
-            meta data includes the encryption data. 
-            it includes the nonce bytes, cipher text and salt, 
-            this is what will be used for the user authenication later on. its type is Encryption_Data
+    println!("Choose a secret question:");
+    for (i, q) in SECRET_QUESTIONS.iter().enumerate() {
+        println!("  {}. {q}", i + 1);
+    }
+    let choice: usize = prompt("Question number (1, 2 or 3): ")?
+        .parse()
+        .map_err(|_| "Please enter 1, 2 or 3")?;
+    if !(1..=SECRET_QUESTIONS.len()).contains(&choice) {
+        return Err("Please enter 1, 2 or 3".into());
+    }
 
-            content.. this contains the content and the information that is actuall being encrypted and its related meta data
-            
-            */
+    let secret_answer = prompt("Answer to that question: ")?;
+    let body = prompt("Entry content: ")?;
+
+    let id = create_entry(
+        &master_password,
+        NewEntry {
+            title,
+            body,
+            question_index: choice - 1,
+            secret_answer,
+        },
+    )?;
+
+    println!("Entry saved (id {id})");
+    Ok(())
+}

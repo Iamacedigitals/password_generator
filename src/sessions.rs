@@ -1,4 +1,4 @@
-// src/session.rs
+// src/sessions.rs
 //
 // A session records only that a user logged in recently.
 // It never stores the master password or any key that decrypts the vault.
@@ -19,7 +19,7 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::Vault; // adjust to where Vault is defined
+use crate::structs::Vault;
 
 type BoxResult<T> = Result<T, Box<dyn Error>>;
 type HmacSha256 = Hmac<Sha256>;
@@ -30,7 +30,7 @@ const IDLE_TIMEOUT_SECS: u64 = 30 * 60;
 /// Hard cap: a session never lasts longer than this, however active the user is
 const MAX_SESSION_AGE_SECS: u64 = 8 * 60 * 60;
 
-const KEYRING_SERVICE: &str = "pgen" ;
+const KEYRING_SERVICE: &str = "pgen";
 const SESSION_KEY_USER: &str = "active-session";
 const SIGNING_KEY_USER: &str = "session-signing-key";
 const APP_DIR: &str = "pgen";
@@ -71,8 +71,7 @@ fn config_dir() -> BoxResult<PathBuf> {
     Ok(dir)
 }
 
-/// Holds an exclusive lock until the returned handle is dropped.
-/// Serialises read-modify-write cycles across concurrent Pgen processes.
+/// Holds an exclusive lock until the returned handle is dropped
 fn lock() -> BoxResult<File> {
     let file = File::create(config_dir()?.join(LOCK_FILE))?;
     file.lock_exclusive()?;
@@ -179,9 +178,6 @@ fn active_unlocked() -> BoxResult<Option<Session>> {
     Ok(Some(session))
 }
 
-
-
-
 // ---------- public API ----------
 
 /// Called once, at the end of a successful start-vault
@@ -198,7 +194,7 @@ pub fn create_session(vault: &Vault) -> BoxResult<Session> {
     Ok(session)
 }
 
-/// Removes the session. Safe to call when there is none (log-out, expiry).
+/// Removes the session. Safe to call when there is none.
 pub fn clear_session() -> BoxResult<()> {
     let _guard = lock()?;
     clear_unlocked()
@@ -214,16 +210,4 @@ pub fn active_session() -> BoxResult<Option<Session>> {
 /// For commands that need a logged-in user and should fail without one
 pub fn require_session() -> BoxResult<Session> {
     active_session()?.ok_or_else(|| "Not logged in. Run Pgen start-vault first.".into())
-}
-
-/// For commands that should re-authenticate instead of failing when the session is gone.
-/// The lock is released before `reauth` runs, so reauth can call create_session.
-pub fn require_session_or_reauth<F>(reauth: F) -> BoxResult<Session>
-where
-    F: FnOnce() -> BoxResult<Session>,
-{
-    match active_session()? {
-        Some(session) => Ok(session),
-        None => reauth(),
-    }
 }

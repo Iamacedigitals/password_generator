@@ -1,8 +1,8 @@
-    use rand::Rng;
 use rand::seq::SliceRandom;
-use serde::de::value;
+use rand::Rng;
 
-pub fn generate_password(len:usize) -> String {
+/// Random password with at least one uppercase, lowercase, digit and special character
+pub fn generate_password(len: usize) -> String {
     let mut rng = rand::thread_rng();
 
     let all_chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*()_+-=[]{}|;:',.<>?/`~";
@@ -24,23 +24,16 @@ pub fn generate_password(len:usize) -> String {
         collection.push(all_chars[rng.gen_range(0..all_chars.len())] as char);
     }
 
-    collection.shuffle(&mut rng); // so the upper/lower aren't always first
+    collection.shuffle(&mut rng); // so the guaranteed characters aren't always first
     collection.into_iter().collect()
 }
 
+/// Random alphanumeric id of the given length
 pub fn generate_id(len: usize) -> String {
-    let mut collection: Vec<char> = Vec::new();
     let mut rng = rand::thread_rng();
-
     let all_chars = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    let upper_case = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let lower_case = b"abcdefghijklmnopqrstuvwxyz";
-    let numbers = b"0123456789";
 
-    while collection.len() < len {
-        collection.push(all_chars[rng.gen_range(0..all_chars.len())] as char);
-    }
-    let id:String = collection.into_iter().collect();
-
-    return id
+    (0..len)
+        .map(|_| all_chars[rng.gen_range(0..all_chars.len())] as char)
+        .collect()
 }

@@ -1,10 +1,8 @@
 mod hasher; mod structs; mod generate; mod login; mod sessions;
 use login::{save_login, validate_session_by_id};
-use generate::{generate_password};
 use structs::{Vault};
 use clap::{Parser, Subcommand};
-use hasher::encrypt_contents;
-use std::{process::ExitCode, thread::current};
+use std::{process::ExitCode};
 use sessions::{require_session};
 
 

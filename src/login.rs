@@ -146,7 +146,7 @@ pub fn validate_session_by_id(id: String, master_password: &str) -> Result<Optio
 
 
 /// Prints a label and returns one trimmed line of input
-fn prompt(label: &str) -> Result<String, Box<dyn std::error::Error>> {
+pub fn prompt(label: &str) -> Result<String, Box<dyn std::error::Error>> {
     print!("{label}");
     io::stdout().flush()?; // makes the label appear before the user types
     let mut input = String::new();
